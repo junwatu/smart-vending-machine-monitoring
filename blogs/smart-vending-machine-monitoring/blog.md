@@ -1,6 +1,6 @@
 # Building a Smart Vending Machine Monitoring Platform with GridDB Native and Node.js
 
-<!-- TODO: cover image (assets/cover.jpg). Prompt idea in assets/README.md. -->
+![Row of vending machines at night, one with an amber warning light, connected by data lines to a database and a dashboard showing machine status and stock levels](assets/cover.jpg)
 
 This tutorial builds a monitoring platform for a fleet of vending machines: a live dashboard that shows which machines are too warm, which slots are running low, and what sold today. It uses a React dashboard and a Node.js server, and stores sales, restocks, and each machine's temperature readings in GridDB Cloud through GridDB's native client.
 

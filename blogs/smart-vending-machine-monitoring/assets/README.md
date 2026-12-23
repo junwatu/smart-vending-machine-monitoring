@@ -19,6 +19,6 @@ Diagrams made with archify (sources in `.archify/` at the project root, exported
 - `how-it-works.png`
 - `native-connection-sequence.png` (copied from the kitchen post; the bridge is identical)
 
-Still to make:
+Cover illustration (AI-generated, conceptual, not a real dashboard):
 
-- `cover.jpg` — idea: a row of vending machines at night, each with a small glowing temperature readout, connected by data lines to a database and a dashboard showing slot levels.
+- `cover.jpg`
