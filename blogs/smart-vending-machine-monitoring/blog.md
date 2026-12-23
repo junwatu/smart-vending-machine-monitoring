@@ -8,13 +8,13 @@ This tutorial builds a monitoring platform for a fleet of vending machines: a li
 
 - [Background](#background)
 - [What You'll Build](#what-youll-build)
-- [Why Use GridDB Native?](#why-use-griddb-native)
-- [System Architecture](#system-architecture)
 - [Requirements](#requirements)
 - [How to Run](#how-to-run)
+- [Why Use GridDB Native?](#why-use-griddb-native)
+- [System Architecture](#system-architecture)
+- [Monitoring the Fleet](#monitoring-the-fleet)
 - [Data Model](#data-model)
 - [Bridge Internals and API Surface](#bridge-internals-and-api-surface)
-- [Monitoring the Fleet](#monitoring-the-fleet)
 - [Sale, Restock, and Telemetry Lifecycles](#sale-restock-and-telemetry-lifecycles)
 - [Fleet Simulation](#fleet-simulation)
 - [Query Patterns and Examples](#query-patterns-and-examples)
@@ -38,44 +38,11 @@ This app gives the operator one screen for both problems. Every sale takes one i
 - A simulator that streams temperature readings and sales, and now and then breaks a cooler.
 - Two ways to run it: a demo with no database, or live on GridDB Cloud.
 
-## Why Use GridDB Native?
+Here is the dashboard you will have running by the end:
 
-GridDB Cloud also offers a Web API over HTTPS, but some environments don't allow database operations through an HTTP API. Since GridDB Cloud v3.2, the native Java and Python clients can connect over the public internet with `connectionRoute=PUBLIC`, so you no longer need a VPN or VNet peering to use them from your own machine.
+![Vending Monitor dashboard in demo mode, with the fleet board, the event feed, and machine C02's panel open](assets/dashboard-demo.png)
 
-This app is a good fit for GridDB's two container types, and the native client exposes both directly:
-
-- **Collections for business records.** Machines, slots, sales, and restocks are rows with a stable ID. `get(key)` fetches one, and `put(row)` saves it.
-- **TimeSeries for sensor data.** Each machine gets its own TimeSeries container for temperature readings, keyed by time. Reading the last hour of one machine is a single time-window query on a small container, not a filter over one huge table.
-- **The timestamp is the key.** A TimeSeries row is identified by its timestamp, so if a machine resends a reading after a network glitch, the second write simply overwrites the first. Retries come for free.
-- **One long-lived connection.** A single worker opens the store once and reuses it for every request.
-
-The current GridDB Python client is built on the GridDB Java client through JPype, so this app uses it from a small Python worker. Node.js serves the dashboard and the HTTP API and hands every database call to that worker.
-
-## System Architecture
-
-Here is how the pieces work together during a day of trading:
-
-1. **A customer buys a cola.** The machine (or, in this tutorial, the dashboard's cart button) sends the sale to the Node.js API server, which checks it and hands it to the Python worker.
-2. **The worker records it.** It saves a row in `sales`, takes one unit out of the slot, and adds an entry to the event feed. If the slot just hit its low level or ran out, that goes into the feed too.
-3. **Machines report their temperature.** Each reading goes into that machine's own TimeSeries container. If it crosses 8 °C, the worker records a `temp_alert` event; when a later reading drops back, it records `temp_ok`.
-4. **The board stays live.** Every 5 seconds the dashboard asks for the latest fleet state and events, so tiles, badges, and totals stay current.
-5. **A driver refills a slot.** Staff record the refill from the machine panel, and the slot goes back up.
-
-Two extras help when you are trying it out: the simulator sends readings and sales every 5 seconds so the board keeps moving, and demo mode swaps GridDB Cloud for an in-memory store so you can run the app without a database.
-
-![Vending Monitor architecture](assets/architecture.png)
-
-*Figure 1. Vending Monitor architecture: React dashboard, Node.js API, Python worker, and GridDB Cloud.*
-
-Under the hood, the dashboard talks to Node.js over plain HTTP and JSON. Node.js never talks to GridDB directly: it writes each operation as one line of JSON (NDJSON) to the Python worker's stdin, tagged with a request ID, and matches the reply that comes back on stdout. The worker uses the GridDB Python client, which calls the GridDB Java client through JPype, so every read and write travels over GridDB's native connection rather than the Web API. The only HTTPS step is discovery: the client looks up the cluster through the Notification Provider URL.
-
-The worker starts once, together with the server, and stays running. It keeps the JVM and the GridDB store open between requests instead of starting them for every operation, and handles one operation at a time. That last point matters: because all writes go through one worker in order, two sales can never take the last can from the same slot at the same moment.
-
-![Native connection sequence from Node.js through the Python worker, JPype and the Java client to GridDB Cloud](assets/native-connection-sequence.png)
-
-*Figure 2. One native request, step by step: Node.js starts a persistent Python worker once, then sends each operation as an NDJSON line. The worker calls GridDB through JPype and the Java client over a native TLS/TCP connection, and replies with `{id, ok, result}`.*
-
-See the official [GridDB Python client](https://github.com/griddb/python_client) and [Cloud public native connection article](https://www.griddb.net/en/blog/connecting-to-griddb-cloud-v3-2-from-your-local-dev-environment-no-vpn-no-vnet-peering/) for the client architecture and route configuration.
+*Figure 1. The dashboard in demo mode with the simulator running. C02's cooler has failed and is climbing past 11 °C; its panel on the right shows the temperature against the 8 °C limit and each slot's stock.*
 
 ## Requirements
 
@@ -103,15 +70,15 @@ The setup script supplies the public libraries; it does not download the license
 
 ![GridDB Cloud Notification Provider URL location](assets/notification-provider-url.png)
 
-*Figure 3. The cluster overview shows the Notification Provider URL for external connections.*
+*Figure 2. The cluster overview shows the Notification Provider URL for external connections.*
 
 ![GridDB Cloud native network access settings](assets/network-access.png)
 
-*Figure 4. Allow your application's public outbound IP under GridDB Access.*
+*Figure 3. Allow your application's public outbound IP under GridDB Access.*
 
 ![GridDB Cloud library and plugin download location](assets/griddb-cloud-lib-plugin.png)
 
-*Figure 5. Where to download the GridDB Cloud Java library.*
+*Figure 4. Where to download the GridDB Cloud Java library.*
 
 ## How to Run
 
@@ -267,11 +234,102 @@ You can also run the demo version, which needs only step 1:
 npm run dev:demo
 ```
 
-The header says `Demo · memory only`. The demo starts with the same stock as a fresh seed, plus one machine, C02, whose cooler is already failing at 9.4 °C. It keeps everything in memory and resets when the server stops. Stop the live server first, because both use port 3004.
+The header says `Demo · memory only`. The demo starts with the same stock as a fresh seed, plus one machine, C02, whose cooler is already failing at 9.4 °C. It keeps everything in memory and resets when the server stops. Stop the live server first, because both use port 3004. With the simulator running, it looks like Figure 1.
 
-![Vending Monitor dashboard in demo mode, with the fleet board, the event feed, and machine C02's panel open](assets/dashboard-demo.png)
+## Why Use GridDB Native?
 
-*Figure 6. The dashboard in demo mode with the simulator running. C02's cooler has failed and is climbing past 11 °C; its panel on the right shows the temperature against the 8 °C limit and each slot's stock.*
+GridDB Cloud also offers a Web API over HTTPS, but some environments don't allow database operations through an HTTP API. Since GridDB Cloud v3.2, the native Java and Python clients can connect over the public internet with `connectionRoute=PUBLIC`, so you no longer need a VPN or VNet peering to use them from your own machine.
+
+This app is a good fit for GridDB's two container types, and the native client exposes both directly:
+
+- **Collections for business records.** Machines, slots, sales, and restocks are rows with a stable ID. `get(key)` fetches one, and `put(row)` saves it.
+- **TimeSeries for sensor data.** Each machine gets its own TimeSeries container for temperature readings, keyed by time. Reading the last hour of one machine is a single time-window query on a small container, not a filter over one huge table.
+- **The timestamp is the key.** A TimeSeries row is identified by its timestamp, so if a machine resends a reading after a network glitch, the second write simply overwrites the first. Retries come for free.
+- **One long-lived connection.** A single worker opens the store once and reuses it for every request.
+
+The current GridDB Python client is built on the GridDB Java client through JPype, so this app uses it from a small Python worker. Node.js serves the dashboard and the HTTP API and hands every database call to that worker.
+
+## System Architecture
+
+Here is how the pieces work together during a day of trading:
+
+1. **A customer buys a cola.** The machine (or, in this tutorial, the dashboard's cart button) sends the sale to the Node.js API server, which checks it and hands it to the Python worker.
+2. **The worker records it.** It saves a row in `sales`, takes one unit out of the slot, and adds an entry to the event feed. If the slot just hit its low level or ran out, that goes into the feed too.
+3. **Machines report their temperature.** Each reading goes into that machine's own TimeSeries container. If it crosses 8 °C, the worker records a `temp_alert` event; when a later reading drops back, it records `temp_ok`.
+4. **The board stays live.** Every 5 seconds the dashboard asks for the latest fleet state and events, so tiles, badges, and totals stay current.
+5. **A driver refills a slot.** Staff record the refill from the machine panel, and the slot goes back up.
+
+Two extras help when you are trying it out: the simulator sends readings and sales every 5 seconds so the board keeps moving, and demo mode swaps GridDB Cloud for an in-memory store so you can run the app without a database.
+
+![Vending Monitor architecture](assets/architecture.png)
+
+*Figure 5. Vending Monitor architecture: React dashboard, Node.js API, Python worker, and GridDB Cloud.*
+
+Under the hood, the dashboard talks to Node.js over plain HTTP and JSON. Node.js never talks to GridDB directly: it writes each operation as one line of JSON (NDJSON) to the Python worker's stdin, tagged with a request ID, and matches the reply that comes back on stdout. The worker uses the GridDB Python client, which calls the GridDB Java client through JPype, so every read and write travels over GridDB's native connection rather than the Web API. The only HTTPS step is discovery: the client looks up the cluster through the Notification Provider URL.
+
+The worker starts once, together with the server, and stays running. It keeps the JVM and the GridDB store open between requests instead of starting them for every operation, and handles one operation at a time. That last point matters: because all writes go through one worker in order, two sales can never take the last can from the same slot at the same moment.
+
+![Native connection sequence from Node.js through the Python worker, JPype and the Java client to GridDB Cloud](assets/native-connection-sequence.png)
+
+*Figure 6. One native request, step by step: Node.js starts a persistent Python worker once, then sends each operation as an NDJSON line. The worker calls GridDB through JPype and the Java client over a native TLS/TCP connection, and replies with `{id, ok, result}`.*
+
+See the official [GridDB Python client](https://github.com/griddb/python_client) and [Cloud public native connection article](https://www.griddb.net/en/blog/connecting-to-griddb-cloud-v3-2-from-your-local-dev-environment-no-vpn-no-vnet-peering/) for the client architecture and route configuration.
+
+## Monitoring the Fleet
+
+The dashboard in Figure 1 is the screen the operator works from. There is no separate monitoring service behind it. Everything on the board is worked out from GridDB every time the dashboard asks: stock from `slots`, today's sales from `sales`, and temperature from each machine's latest reading. Three pieces of code do the monitoring.
+
+**1. The worker builds the fleet view.** `snapshot()` in `python/vending.py` reads the catalog, today's sales, and the latest reading of each machine, then groups everything by machine:
+
+```python
+def snapshot(self):
+    machines = self.read("machines", "SELECT * ORDER BY machine_id ASC LIMIT 65")
+    slots = self.read("slots", "SELECT * ORDER BY slot_id ASC LIMIT 1001")
+    day = iso(utc_now().replace(hour=0, minute=0, second=0, microsecond=0))
+    sales = self.read("sales", f"SELECT * WHERE sold_at >= TIMESTAMP('{day}') LIMIT 5001")
+    result = []
+    for machine_id, site, location, enabled in machines:
+        reading = self.read(f"telemetry_{machine_id}", "SELECT * ORDER BY timestamp DESC LIMIT 1")
+        # ...attach the machine's slots, its sales count and revenue,
+        # and "hot": reading temperature > 8.0
+    return {"machines": result, "stats": stats, "tempMax": TEMP_MAX}
+```
+
+A machine counts as reporting if its latest reading is less than 10 minutes old. The totals row adds up the per-machine counts.
+
+**2. The dashboard polls every 5 seconds.** `App.jsx` fetches the fleet and the events together, then refreshes the chart for the selected machine:
+
+```js
+const POLL_MS = 5000;
+
+const refresh = async () => {
+  const [f, ev] = await Promise.all([api('/api/fleet'), api('/api/events')]);
+  setFleet(f);
+  setEvents(ev);
+  setTelemetry(await api(`/api/machines/${selected}/telemetry?hours=1`));
+};
+```
+
+On first load it selects the first machine that is too warm, so a problem is the first thing you see.
+
+**3. Each tile colours itself.** `lib/vending.js` turns a temperature into a level, and the slot state picks the colour of the stock bar:
+
+```js
+// ok below the warn line, warn within 1.5 °C of the limit, late above the limit.
+export function tempTone(t, max) {
+  if (t > max) return 'late';        // red: above 8 °C
+  if (t > max - 1.5) return 'warn';  // amber: 6.5–8 °C
+  return 'ok';                       // green
+}
+
+export function slotTone(slot) {
+  if (slot.soldOut) return 'late';
+  if (slot.low) return 'warn';
+  return 'ok';
+}
+```
+
+The machine panel draws the last hour of readings as a line with the 8 °C limit as a dashed red line, and shows the hour's minimum, average, and maximum, which the worker works out from the same readings.
 
 ## Data Model
 
@@ -522,62 +580,6 @@ Each kind of write guards against this in its own way:
 - **Readings are keyed by their own timestamp.** The machine sends the time it took the reading, and that time is the TimeSeries row key. Sending the same reading twice writes the same row twice, which leaves exactly one row.
 - **Events are keyed by their cause.** A sale's event is `<saleId>_sale`, and a temperature alert is `<machineId>_<reading time>_temp_alert`, so the same cause can't add two events. A retry doesn't write the event again, though: if the event failed to save the first time, the response carries a warning and the feed stays without it. The sale itself is safe.
 
-## Monitoring the Fleet
-
-There is no separate monitoring service. Everything the board shows is worked out from GridDB every time the dashboard asks for it: stock from `slots`, today's sales from `sales`, and temperature from each machine's latest reading. Three pieces of code do the work.
-
-**1. The worker builds the fleet view.** `snapshot()` in `python/vending.py` reads the catalog, today's sales, and the latest reading of each machine, then groups everything by machine:
-
-```python
-def snapshot(self):
-    machines = self.read("machines", "SELECT * ORDER BY machine_id ASC LIMIT 65")
-    slots = self.read("slots", "SELECT * ORDER BY slot_id ASC LIMIT 1001")
-    day = iso(utc_now().replace(hour=0, minute=0, second=0, microsecond=0))
-    sales = self.read("sales", f"SELECT * WHERE sold_at >= TIMESTAMP('{day}') LIMIT 5001")
-    result = []
-    for machine_id, site, location, enabled in machines:
-        reading = self.read(f"telemetry_{machine_id}", "SELECT * ORDER BY timestamp DESC LIMIT 1")
-        # ...attach the machine's slots, its sales count and revenue,
-        # and "hot": reading temperature > 8.0
-    return {"machines": result, "stats": stats, "tempMax": TEMP_MAX}
-```
-
-A machine counts as reporting if its latest reading is less than 10 minutes old. The totals row adds up the per-machine counts.
-
-**2. The dashboard polls every 5 seconds.** `App.jsx` fetches the fleet and the events together, then refreshes the chart for the selected machine:
-
-```js
-const POLL_MS = 5000;
-
-const refresh = async () => {
-  const [f, ev] = await Promise.all([api('/api/fleet'), api('/api/events')]);
-  setFleet(f);
-  setEvents(ev);
-  setTelemetry(await api(`/api/machines/${selected}/telemetry?hours=1`));
-};
-```
-
-On first load it selects the first machine that is too warm, so a problem is the first thing you see.
-
-**3. Each tile colours itself.** `lib/vending.js` turns a temperature into a level, and the slot state picks the colour of the stock bar:
-
-```js
-// ok below the warn line, warn within 1.5 °C of the limit, late above the limit.
-export function tempTone(t, max) {
-  if (t > max) return 'late';        // red: above 8 °C
-  if (t > max - 1.5) return 'warn';  // amber: 6.5–8 °C
-  return 'ok';                       // green
-}
-
-export function slotTone(slot) {
-  if (slot.soldOut) return 'late';
-  if (slot.low) return 'warn';
-  return 'ok';
-}
-```
-
-The machine panel draws the last hour of readings as a line with the 8 °C limit as a dashed red line, and shows the hour's minimum, average, and maximum, which the worker works out from the same readings.
-
 ## Sale, Restock, and Telemetry Lifecycles
 
 ![How the Vending Monitor works](assets/how-it-works.png)
@@ -610,7 +612,7 @@ Every 5 seconds it does three things:
 
 Because sales outpace refills, slots slowly empty while the simulator runs. Use the **+N** buttons to refill them.
 
-> **Note:** In live mode the simulator writes real readings, sales, and refills to GridDB Cloud under your container prefix, and they count toward "sales today". Use a dedicated prefix or database if you don't want sample data mixed with real data.
+> **Note:** In live mode the simulator saves its made-up readings, sales, and refills to your GridDB Cloud database, under your container prefix, and they count toward "sales today". Use a dedicated prefix or database if you don't want sample data mixed with real data.
 
 ## Query Patterns and Examples
 
